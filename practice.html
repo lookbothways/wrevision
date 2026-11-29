@@ -31,11 +31,25 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .score{font-size:14px;font-weight:300;color:#505050;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 /* random line + unit range */
-.rand-row{display:flex;align-items:center;gap:14px;margin-bottom:22px}
+.rand-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px 14px;margin-bottom:22px}
 .rand-row .go{flex:none}
-.range{flex:1;display:flex;align-items:center;gap:12px;min-width:0}
-.range input{flex:1;min-width:0;accent-color:var(--red);height:28px;margin:0;cursor:pointer}
-.range .upto{font-size:14px;color:var(--mid);white-space:nowrap;font-variant-numeric:tabular-nums;min-width:5.6em;text-align:right}
+.range{flex:1 1 300px;display:flex;align-items:center;gap:12px;min-width:0}
+.range .upto{flex:none;font-size:14px;color:var(--mid);white-space:nowrap;font-variant-numeric:tabular-nums;min-width:7em;text-align:right}
+/* two-dot slider: two range inputs stacked, only their dots take touches */
+.dual{position:relative;flex:1;min-width:0;height:28px;cursor:pointer;touch-action:none}
+.dual .rail{position:absolute;left:9px;right:9px;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:var(--line)}
+.dual .fill{position:absolute;top:0;bottom:0;border-radius:2px;background:var(--red)}
+.dual input{position:absolute;left:0;top:0;width:100%;height:28px;margin:0;background:none;
+  -webkit-appearance:none;appearance:none;pointer-events:none}
+.dual input:focus-visible{outline:none}
+.dual input::-webkit-slider-runnable-track{height:4px;background:none;border:0}
+.dual input::-moz-range-track{height:4px;background:none;border:0}
+.dual input::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;pointer-events:auto;cursor:pointer;
+  width:18px;height:18px;margin-top:-7px;border:0;border-radius:50%;background:var(--red);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.dual input::-moz-range-thumb{pointer-events:auto;cursor:pointer;
+  width:18px;height:18px;border:0;border-radius:50%;background:var(--red);box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.dual input:focus-visible::-webkit-slider-thumb{outline:2px solid var(--red);outline-offset:2px}
+.dual input:focus-visible::-moz-range-thumb{outline:2px solid var(--red);outline-offset:2px}
 #randBox .panel{margin:-8px 0 22px}
 .from{margin:0 0 14px;text-align:center}
 header{text-align:center;margin-bottom:22px}
@@ -128,7 +142,12 @@ footer{margin-top:auto;padding-top:28px;text-align:center;font-size:12px;color:v
 
   <div class="rand-row">
     <button class="go" id="randLine">Random line</button>
-    <label class="range"><input type="range" id="upto" min="1" step="1" aria-label="Random lines from units 1 up to"><span class="upto" lang="cy" id="uptoLabel"></span></label>
+    <div class="range">
+      <div class="dual" id="dual"><div class="rail"><div class="fill" id="fill"></div></div>
+        <input type="range" id="lo" min="1" step="1" aria-label="Random lines from unit">
+        <input type="range" id="hi" min="1" step="1" aria-label="Random lines up to unit"></div>
+      <span class="upto" lang="cy" id="uptoLabel"></span>
+    </div>
   </div>
   <div id="randBox"></div>
 
@@ -361,10 +380,28 @@ function tokens(s){
     return {core:core,plain:plain,trail:m[2],word:/[A-Za-zÀ-ž]/.test(plain),mut:core.indexOf("{")>-1};
   });
 }
+/* ---------- never blanked: words the rest of the line can't pin down ---------- */
+var NEVER={},PRON={};
+("heddiw heno yfory ddoe neithiwr wedyn "                                   /* time words */
++"dydd nos llun lun mawrth fawrth mercher fercher iau gwener wener sadwrn sul " /* days */
++"ionawr chwefror ebrill mai mehefin gorffennaf awst medi hydref tachwedd rhagfyr " /* months */
++"un dau ddau dwy ddwy tri dri tair dair pedwar bedwar pump bump pum bum chwech chwe saith wyth naw deg ddeg hugain ugain " /* numbers */
++"do naddo "                                                                 /* yes/no the question doesn't fix */
++"sian sion sioned ceri aled tomos bethan pat"                               /* people's names */
+).split(" ").forEach(function(w){if(w)NEVER[w]=1;});
+"e hi ni nhw fi fe".split(" ").forEach(function(w){PRON[w]=1;});           /* pronouns, also as e'n, hi'n, nhw'r */
+function locked(t){
+  var w=t.plain.toLowerCase();
+  if(NEVER[norm(w)])return true;
+  var m=w.match(/^([^'’]+)['’][nr]$/);
+  return !!(PRON[w]||(m&&PRON[m[1]]));
+}
 function wordCount(L){return tokens(L.cy).filter(function(t){return t.word;}).length;}
+/* how many words can be hidden (if a line is all locked words, any word can go) */
+function hideable(L){var t=tokens(L.cy),n=t.filter(function(x){return x.word&&!locked(x);}).length;return n||wordCount(L);}
 /* Welsh letters, so ll or ch scores one, as in the alphabet (and the Help dashes) */
 function letterCount(w){return letters(w).filter(function(L){return /[A-Za-zÀ-ž]/.test(L);}).length;}
-function blanksFor(L){return Math.min(wordCount(L),1+right(L.id));}
+function blanksFor(L){return Math.min(hideable(L),1+right(L.id));}
 
 /* ---------- the units list ---------- */
 var box=$("units"),dets=[];
@@ -384,17 +421,33 @@ function tallies(){
 }
 tallies();
 
-/* ---------- random line: from Uned 1 up to the slider ---------- */
+/* ---------- random line: from one unit to another, set by the two dots ---------- */
 var MAXU=U[U.length-1][0],UNITTITLE={};
 U.forEach(function(u){UNITTITLE[u[0]]=u[1];});
 $("span").textContent="Unedau 1–"+MAXU;
-var upto=$("upto"),uptoLabel=$("uptoLabel");
-upto.max=MAXU;
-upto.value=Math.min(MAXU,Math.max(1,S.upto||Math.round(MAXU/2)));
-function uptoText(){var n=+upto.value;uptoLabel.textContent=n===1?"Uned 1":"Unedau 1–"+n;}
+var lo=$("lo"),hi=$("hi"),fill=$("fill"),dual=$("dual"),uptoLabel=$("uptoLabel");
+function clampU(n){return Math.min(MAXU,Math.max(1,Math.round(n)||1));}
+lo.max=hi.max=MAXU;
+lo.value=clampU(S.from||1);
+hi.value=clampU(S.upto||Math.round(MAXU/2));
+/* the dots can pass each other: the range is always lower dot to higher dot */
+function unitRange(){var a=+lo.value,b=+hi.value;return [Math.min(a,b),Math.max(a,b)];}
+function pct(n){return MAXU>1?(n-1)/(MAXU-1)*100:0;}
+function uptoText(){
+  var r=unitRange();
+  uptoLabel.textContent=r[0]===r[1]?"Uned "+r[0]:"Unedau "+r[0]+"–"+r[1];
+  fill.style.left=pct(r[0])+"%";fill.style.width=(pct(r[1])-pct(r[0]))+"%";
+}
+function keepRange(){var r=unitRange();S.from=r[0];S.upto=r[1];saveLocal();}
 uptoText();
-upto.addEventListener("input",uptoText);
-upto.addEventListener("change",function(){S.upto=+upto.value;saveLocal();});
+[lo,hi].forEach(function(el){el.addEventListener("input",uptoText);el.addEventListener("change",keepRange);});
+/* tapping the line moves the nearer dot there */
+dual.addEventListener("pointerdown",function(e){
+  if(e.target===lo||e.target===hi)return;
+  var b=dual.getBoundingClientRect(),v=clampU(1+(e.clientX-b.left-9)/Math.max(1,b.width-18)*(MAXU-1));
+  var el=Math.abs(v-lo.value)<Math.abs(v-hi.value)?lo:hi;
+  el.value=v;uptoText();keepRange();
+});
 
 /* ---------- the practice panel: one, moved into whichever unit is open ---------- */
 var panel=document.createElement("div");
@@ -434,16 +487,16 @@ function deal(key,ids){
 }
 function draw(u){return deal(u,IDS[u]);}
 function drawRandom(){
-  var n=+upto.value,ids=[];
-  for(var u=1;u<=n;u++)if(IDS[u])ids=ids.concat(IDS[u]);
-  return deal("rand"+n,ids);
+  var r=unitRange(),ids=[];
+  for(var u=r[0];u<=r[1];u++)if(IDS[u])ids=ids.concat(IDS[u]);
+  return deal("rand"+r[0]+"-"+r[1],ids);
 }
 
 var cur=null,toks=[],order=[],blanks=[],checked=false,hints=null,helpUsed=false,praise=0;
 /* mutated words are hidden first, then the rest in random order */
 function pickOrder(){
-  var m=[],w=[];
-  toks.forEach(function(t,i){if(t.word)(t.mut?m:w).push(i);});
+  var m=[],w=[],any=toks.some(function(t){return t.word&&!locked(t);});
+  toks.forEach(function(t,i){if(t.word&&(!any||!locked(t)))(t.mut?m:w).push(i);});
   return shuffle(m).concat(shuffle(w));
 }
 function render(fresh){
@@ -467,7 +520,7 @@ function render(fresh){
   levelLine();
 }
 function levelLine(){
-  var n=blanksFor(cur),total=wordCount(cur),r=right(cur.id);
+  var n=blanksFor(cur),total=hideable(cur),r=right(cur.id);
   level.textContent="This line: "+r+" right · "+n+" of "+total+(total===1?" word":" words")+" hidden"
     +(n>=total?" · that's all of them":" · one more after the next right answer");
 }
@@ -530,7 +583,7 @@ function doCheck(){
     fb.textContent=PRAISE[praise++%PRAISE.length]+" · with help, so it doesn't count this time";
     fb.className="fb ok";
   }else if(all){
-    var more=blanksFor(cur)<wordCount(cur);
+    var more=blanksFor(cur)<hideable(cur);
     S.c[cur.id]=right(cur.id)+1;save();tallies();
     fb.textContent=PRAISE[praise++%PRAISE.length]+(more?" · one more word hidden next time":"");
     fb.className="fb ok";
@@ -583,7 +636,7 @@ document.addEventListener("keydown",function(e){
   if(e.key==="Enter"&&checked&&cur&&document.activeElement===document.body){e.preventDefault();nextLine(true);}
 });
 $("reset").addEventListener("click",function(){
-  if(confirm("Reset every line back to one hidden word, and clear your best score?")){var m=S.mode,up=S.upto;S=blankState();S.mode=m;S.upto=up;save();score=0;try{sessionStorage.removeItem(SKEY);}catch(e){}tallies();showScore();if(cur)render(true);}
+  if(confirm("Reset every line back to one hidden word, and clear your best score?")){var m=S.mode,up=S.upto,fr=S.from;S=blankState();S.mode=m;S.upto=up;S.from=fr;save();score=0;try{sessionStorage.removeItem(SKEY);}catch(e){}tallies();showScore();if(cur)render(true);}
 });
 
 /* When opened as a Claude artifact, also keep progress with the account so it survives a cleared browser. */
